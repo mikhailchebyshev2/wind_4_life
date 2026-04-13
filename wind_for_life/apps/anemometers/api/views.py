@@ -4,6 +4,8 @@ from django.db.models import Avg
 from django.db.models.query import QuerySet
 from django.db.models.query_utils import Q
 from django.utils.timezone import now
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from django_filters import rest_framework as filters
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -12,7 +14,18 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from wind_for_life.apps.anemometers.api.serializers import (
+    AnemometerExportResponseSerializer,
+    ExportQuerySerializer,
     RecentReadingsAnemometerSerializer,
+    ReadingExportQuerySerializer,
+    ReadingExportResponseSerializer,
+)
+from wind_for_life.apps.anemometers.exports import (
+    READING_EXPORT_FILTERS,
+    build_anemometer_export_response,
+    build_reading_export_response,
+    get_export_filters,
+    get_export_format,
 )
 from wind_for_life.apps.anemometers.filters import ReadingFilterSet
 from wind_for_life.apps.anemometers.models import Anemometer, Reading
@@ -24,6 +37,7 @@ from wind_for_life.apps.anemometers.serializers import (
     ReadReadingMinimalSerializer,
     WriteReadingMinimalSerializer,
 )
+from wind_for_life.apps.anemometers.throttles import ExportUserRateThrottle
 from wind_for_life.apps.base.mixins import ReadWriteSerializerMixin
 
 
@@ -47,6 +61,35 @@ class AnemometerViewSet(viewsets.ModelViewSet):
 
         serializer = AnemometerDetailSerializer(anemometer)
         return Response(serializer.data)
+
+    @extend_schema(
+        summary="Export anemometers",
+        description="Download anemometers as a JSON or CSV export file.",
+        parameters=[ExportQuerySerializer],
+        responses={
+            (200, "application/json"): AnemometerExportResponseSerializer,
+            (200, "text/csv"): OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="CSV export file.",
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="export",
+        throttle_classes=[ExportUserRateThrottle],
+    )
+    def export(self, request):
+        export_format = get_export_format(request.query_params.get("file_format"))
+        queryset = self.filter_queryset(
+            self.get_queryset().order_by("name", "id"),
+        )
+        return build_anemometer_export_response(
+            queryset,
+            export_format=export_format,
+            exported_at=now(),
+        )
 
     @action(
         detail=False,
@@ -102,6 +145,42 @@ class ReadingViewSet(ReadWriteSerializerMixin, viewsets.ModelViewSet):
 
         serializer = ReadingDetailSerializer(reading)
         return Response(serializer.data)
+
+    @extend_schema(
+        summary="Export readings",
+        description="Download readings as a JSON or CSV export file.",
+        parameters=[ReadingExportQuerySerializer],
+        responses={
+            (200, "application/json"): ReadingExportResponseSerializer,
+            (200, "text/csv"): OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="CSV export file.",
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="export",
+        throttle_classes=[ExportUserRateThrottle],
+    )
+    def export(self, request):
+        export_format = get_export_format(request.query_params.get("file_format"))
+        queryset = self.filter_queryset(
+            self.get_queryset()
+            .select_related("anemometer")
+            .prefetch_related("tags")
+            .order_by("-recorded_at", "id"),
+        )
+        return build_reading_export_response(
+            queryset,
+            export_format=export_format,
+            exported_at=now(),
+            applied_filters=get_export_filters(
+                request.query_params,
+                allowed_filters=READING_EXPORT_FILTERS,
+            ),
+        )
 
 
 class AnemometerReadingViewSet(viewsets.ModelViewSet):

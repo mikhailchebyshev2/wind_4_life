@@ -5,6 +5,16 @@ from wind_for_life.apps.anemometers.models import Reading
 
 
 class ReadingFilterSet(filters.FilterSet):
+    recorded_at_after = filters.IsoDateTimeFilter(
+        field_name="recorded_at",
+        lookup_expr="gte",
+        label="Readings recorded at or after this timestamp",
+    )
+    recorded_at_before = filters.IsoDateTimeFilter(
+        field_name="recorded_at",
+        lookup_expr="lte",
+        label="Readings recorded at or before this timestamp",
+    )
     tags_any = filters.CharFilter(
         method="filter_tags_any",
         label="Comma-separated tag list, any of these tags (OR)",
